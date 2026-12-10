@@ -2,13 +2,17 @@ import { spawn, type ChildProcess } from "node:child_process";
 import net from "node:net";
 import { killTree, type GodotCli } from "../cli.js";
 import { editorForProject, pathKey } from "../editors.js";
+import { isLoopbackHost } from "../paths.js";
 import { GodotLspClient, LspWorkspaceMismatchError, openSocket } from "./client.js";
 
 export interface LspEndpoint {
   host: string;
   port: number;
-  /** env: GODOT_LSP_PORT; editor: the editor that has this project open; default: port 6005; headless: started by us. */
-  source: "env" | "editor" | "default" | "headless";
+  /**
+   * env: GODOT_LSP_PORT; editor: the port in the session file of a running editor (live PID) that has this project
+   * open; headless: started by us. No blind default port: an unknown process listening there is never trusted.
+   */
+  source: "env" | "editor" | "headless";
 }
 
 export interface LspManagerOptions {
@@ -18,7 +22,6 @@ export interface LspManagerOptions {
   idleMs: number;
 }
 
-const DEFAULT_LSP_PORT = 6005;
 const HEADLESS_STARTUP_MS = 180_000; // first start of a big project imports every asset
 
 function freePort(): Promise<number> {
@@ -199,13 +202,15 @@ export class LspManager {
 
     const envPort = Number(process.env.GODOT_LSP_PORT);
     if (envPort > 0) {
-      const r = await attempt({ host: process.env.GODOT_LSP_HOST || "127.0.0.1", port: envPort, source: "env" });
+      const host = process.env.GODOT_LSP_HOST || "127.0.0.1";
+      if (!isLoopbackHost(host)) throw new Error(`GODOT_LSP_HOST must be this machine (127.0.0.1, localhost or ::1), not ${host}`);
+      const r = await attempt({ host, port: envPort, source: "env" });
       if (r) return r;
       throw new Error(`Cannot use the Godot language server set by GODOT_LSP_PORT: ${tried.join("; ")}`);
     }
 
     const editor = editorForProject(projectDir);
-    if (editor?.lsp_port) {
+    if (editor?.lsp_port && isLoopbackHost(editor.lsp_host || "127.0.0.1")) {
       const r = await attempt({ host: editor.lsp_host || "127.0.0.1", port: editor.lsp_port, source: "editor" });
       if (r) return r;
     }
@@ -217,11 +222,6 @@ export class LspManager {
         running.lastUse = Date.now();
         return r;
       }
-    }
-
-    if (editor?.lsp_port !== DEFAULT_LSP_PORT) {
-      const r = await attempt({ host: "127.0.0.1", port: DEFAULT_LSP_PORT, source: "default" });
-      if (r) return r;
     }
 
     if (!spawn || !this.opts.autostart) {
