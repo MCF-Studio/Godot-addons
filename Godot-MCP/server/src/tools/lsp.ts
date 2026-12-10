@@ -6,6 +6,7 @@ import { pathKey } from "../editors.js";
 import type { Diagnostic, GodotLspClient, Position } from "../lsp/client.js";
 import type { LspEndpoint } from "../lsp/locate.js";
 import { fromUri } from "../lsp/protocol.js";
+import { insideProject } from "../paths.js";
 import { guard, projectPathField, resolveProject, type Ctx } from "./common.js";
 
 const SEVERITY = ["", "error", "warning", "info", "hint"];
@@ -115,7 +116,9 @@ export function registerLspTools(ctx: Ctx): void {
         const uri = loc.uri ?? loc.targetUri;
         const range = loc.range ?? loc.targetSelectionRange ?? loc.targetRange;
         if (!uri || !range) return undefined;
-        const file = fromUri(uri);
+        // Never read nor show a file outside the project, whatever the language server answers.
+        const file = insideProject(project, fromUri(uri));
+        if (!file) return undefined;
         return { path: displayPath(project, file), line: range.start.line + 1, column: range.start.character + 1, code: fileLine(file, range.start.line) };
       })
       .filter(Boolean);

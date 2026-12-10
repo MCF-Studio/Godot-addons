@@ -63,12 +63,13 @@ Les positions se donnent par nom (`"symbol": "take_damage"`, `line` facultative)
   L'addon écrit ce plugin dans le dossier de configuration de l'utilisateur (`%APPDATA%` sous Windows, `~/Library/Application Support` sous macOS, `~/.config` sous Linux), avec sa propre copie du serveur, rafraîchie à chaque démarrage du chat. Il faut `node` dans le `PATH` du terminal.
 
 **Quel serveur de langage est utilisé**, dans cet ordre :
-1. `GODOT_LSP_PORT` s'il est défini ;
-2. celui de l'éditeur qui a **ce projet** ouvert (réglage *Réseau > Language Server > Remote Port*, 6005 par défaut) ;
-3. le port 6005, seulement si le projet ouvert là-bas est le bon ;
-4. sinon, un **éditeur headless** lancé pour l'occasion (`godot --headless --editor --lsp-port <port libre>`), avec l'exécutable de `GODOT_PATH` ou celui d'un éditeur déjà lancé. Compter quelques secondes au premier appel (plus si le projet n'a jamais été importé) ; ensuite les réponses sont immédiates. Pour les tools MCP, il s'arrête après 10 minutes sans requête ; pour le plugin, avec la session Claude Code. `GODOT_LSP_AUTOSTART=0` l'interdit.
+1. `GODOT_LSP_PORT` s'il est défini (hôte `GODOT_LSP_HOST` : cette machine seulement, `127.0.0.1`, `localhost` ou `::1`) ;
+2. celui de l'éditeur qui a **ce projet** ouvert avec l'addon actif : port lu dans son fichier de session (processus vivant), réglage *Réseau > Language Server > Remote Port* ;
+3. sinon, un **éditeur headless** lancé pour l'occasion (`godot --headless --editor --lsp-port <port libre>`), avec l'exécutable de `GODOT_PATH` ou celui d'un éditeur déjà lancé. Compter quelques secondes au premier appel (plus si le projet n'a jamais été importé) ; ensuite les réponses sont immédiates. Pour les tools MCP, il s'arrête après 10 minutes sans requête ; pour le plugin, avec la session Claude Code. `GODOT_LSP_AUTOSTART=0` l'interdit.
 
 Un serveur de langage qui a **un autre projet** ouvert n'est jamais utilisé : ses réponses porteraient sur d'autres fichiers. Le plugin trouve le projet à partir du dossier ouvert par Claude Code : ce dossier, un parent, ou un sous-dossier jusqu'à 3 niveaux. Sans projet Godot, il reste inactif, sans erreur.
+
+Aucun port n'est essayé « au cas où » (l'ancien essai du port 6005 est retiré) : un processus inconnu qui écoute sur ce port n'est jamais interrogé. Un éditeur ouvert **sans** l'addon n'est donc pas utilisé : définir `GODOT_LSP_PORT`, ou laisser le serveur lancer son éditeur headless.
 
 Limites : un éditeur lancé avec `--lsp-port` n'est pas détectable (Godot cache ses propres options aux scripts) ; définir alors `GODOT_LSP_PORT`. Un éditeur headless ne surveille pas le disque : chaque requête relit le fichier interrogé, mais les références vers d'autres fichiers modifiés depuis son démarrage peuvent être en retard.
 
@@ -134,6 +135,7 @@ Avec `GODOT_LSP_PORT`, **seul ce port est essayé** : si rien n'y écoute, ou si
 
 - **Le WebSocket exige un jeton.** Écouter sur `127.0.0.1` ne suffit pas : une page web ouverte dans le navigateur peut ouvrir un WebSocket vers `127.0.0.1:6505`, et Godot ne permet pas de vérifier l'en-tête `Origin`. Sans jeton, une telle page pouvait piloter l'éditeur, donc écrire un script puis le lancer. Désormais chaque éditeur tire un jeton aléatoire à son démarrage et l'écrit dans un fichier de session (`<dossier de configuration>/Godot/godot_mcp/editor-<port>.json`, lisible par l'utilisateur seul sous macOS et Linux), supprimé à la fermeture. Le serveur MCP le lit tout seul ; une page web ne peut pas lire de fichier local. Un client sans le bon jeton est refusé et déconnecté.
 - **Les chemins restent dans le projet** : `create_script`, `read_script`, `create_scene`, `save_scene` et `list_files` refusent les chemins absolus et les `..`.
+- **Chemins renvoyés par le serveur de langage** (définitions, références) : ramenés à leur chemin canonique (liens et jonctions résolus, `..` retirés) puis refusés s'ils sortent du projet. Le serveur MCP ne lit et ne montre donc aucun fichier hors du projet, même si un faux serveur de langage le demande. Un lien du projet qui mène dehors est refusé aussi.
 - **Le serveur de langage de Godot (port 6005) n'a pas d'authentification.** Cela ne dépend pas de l'addon. Il n'écrit aucun fichier et n'exécute rien, mais il permet de lire les scripts du projet. Il n'écoute que sur `127.0.0.1` par défaut : ne change pas *Remote Host*.
 - **Le chat tourne sans demande d'autorisation** (voir l'avertissement de la section [Chat Claude](#chat-claude)).
 
@@ -196,6 +198,12 @@ cd server && GODOT_PATH=... npm run test:e2e
 Si un autre éditeur Godot est déjà ouvert sur la machine, il occupe les ports 6505 et 6005 : lance l'éditeur de test avec `GODOT_MCP_PORT=6595 godot --headless --editor --lsp-port 6095 --path test_project`, puis le test avec `GODOT_MCP_PORT=6595 GODOT_LSP_PORT=6095`.
 
 Ce test vérifie que les tools `todo_*` répondent par l'erreur « addon non installé ». Le cas où MCF Todo est actif se teste avec le projet du [bundle](../Bundle-Todo-MCP/) (`E2E_PROJECT` et `E2E_EXPECT_TODO=1`, voir son README).
+
+Tests unitaires du serveur (chemins dans le projet, hôtes du LSP ; sans Godot, après `npm run build`) :
+
+```bash
+cd server && npm run test:unit
+```
 
 Tests unitaires (conversion Markdown, liens, outils de session ; sans éditeur) :
 
